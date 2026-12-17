@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: cow-community
+    runtime: python
+    plan: free
+    buildCommand: ./build.sh
+    startCommand: gunicorn cow_stetus.wsgi:application
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.5
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: cow-community-db
+          property: connectionString
+      - key: CLOUDINARY_URL
+        sync: false          # paste from Cloudinary dashboard
+      - key: ADMIN_CREATION_TOKEN
+        generateValue: true
+
+databases:
+  - name: cow-community-db
+    plan: free
