@@ -17,7 +17,7 @@
 </head>
 <body>
 <header class="nav"><div class="nav-inner">
-  <a href="{% url 'home' %}" class="brand"><span class="brand-mark"><img src="{% static 'status/indian-cow-mark.jpg' %}" alt="Indian cow"></span><span class="brand-name">Go Seva Samiti<small>गो सेवा समिति</small></span></a>
+  <a href="{% url 'home' %}" class="brand"><span class="brand-mark"><img src="{% static 'status/Indian-Cow-Mark.JPG' %}" alt="Indian cow"></span><span class="brand-name">Go Seva Samiti<small>गो सेवा समिति</small></span></a>
   <nav class="nav-links" aria-label="Main navigation">
     <a href="{% url 'home' %}#donations">Donations</a>
     {% if user.is_authenticated %}<span class="muted"> <strong>{{ user.donor_profile.full_name|default:user.get_username }}</strong></span><a class="button" href="{% url 'donate' %}">Give donation</a><form method="post" action="{% url 'logout' %}" onsubmit="return refreshLogoutToken(event, this)">{% csrf_token %}<button class="button light" type="submit">Log out</button></form>
