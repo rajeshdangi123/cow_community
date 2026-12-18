@@ -1,7 +1,8 @@
 from django.contrib import messages
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required, user_passes_test
-from django.db.models import Count, Sum
+from django.db import IntegrityError
+from django.db.models import Count, Prefetch, Sum
 from django.db.models.functions import TruncDate
 from decimal import Decimal, InvalidOperation
 from django.http import FileResponse, Http404, JsonResponse
@@ -14,11 +15,19 @@ from datetime import timedelta
 
 from .models import Donation, DonationPhoto
 from .forms import DonorSignUpForm
+from .moderation import classify_image
 
 from django.http import HttpResponse
 from django.contrib.auth import get_user_model
 from django.views.decorators.csrf import csrf_exempt
 import os
+import re
+from io import BytesIO
+from urllib.parse import quote, urlencode
+
+import qrcode
+import qrcode.image.svg
+from django.conf import settings
 
 @csrf_exempt
 def create_admin(request):
@@ -68,7 +77,9 @@ def home(request):
     if request.user.is_superuser:
         donations = visible_donations.select_related("donor")
     else:
-        donations = approved_donations.filter(is_hidden=False).select_related("donor")
+        donations = approved_donations.filter(is_hidden=False).select_related("donor").prefetch_related(
+            Prefetch("photos", queryset=DonationPhoto.objects.filter(moderation_status=DonationPhoto.SAFE))
+        )
     total_donations = approved_donations.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
     daily_totals = []
     person_totals = []
@@ -132,6 +143,45 @@ def signup(request):
     return render(request, "layout/signup.html", {"form": form})
 
 
+def upi_context():
+    return {"upi_id": settings.UPI_ID, "upi_name": settings.UPI_PAYEE_NAME}
+
+
+def parse_amount(raw):
+    """Return a valid Decimal amount (2 places) or None."""
+    try:
+        value = Decimal(str(raw).strip())
+    except (InvalidOperation, ValueError):
+        return None
+    if not value.is_finite() or value <= 0 or value > Decimal("10000000"):
+        return None
+    return value.quantize(Decimal("0.01"))
+
+
+@login_required
+def upi_qr(request):
+    """SVG QR code for a UPI payment with the amount already filled in."""
+    amount = parse_amount(request.GET.get("amount", ""))
+    if amount is None:
+        raise Http404
+    params = urlencode(
+        {
+            "pa": settings.UPI_ID,
+            "pn": settings.UPI_PAYEE_NAME,
+            "am": f"{amount:.2f}",
+            "cu": "INR",
+            "tn": "Go Seva donation",
+        },
+        quote_via=quote,
+    )
+    image = qrcode.make(f"upi://pay?{params}", image_factory=qrcode.image.svg.SvgPathImage, box_size=10)
+    buffer = BytesIO()
+    image.save(buffer)
+    response = HttpResponse(buffer.getvalue(), content_type="image/svg+xml")
+    response["Cache-Control"] = "private, max-age=3600"
+    return response
+
+
 @login_required
 def donate(request):
     if request.method == "POST":
@@ -146,6 +196,11 @@ def donate(request):
         except (InvalidOperation, ValueError):
             errors.append("Enter a valid donation amount.")
             amount_value = Decimal("0.00")
+        payment_reference = request.POST.get("payment_reference", "").strip().upper()
+        if not re.fullmatch(r"[A-Z0-9]{8,30}", payment_reference):
+            errors.append("Enter the UPI transaction ID / UTR from your payment (8 to 30 letters or digits).")
+        elif Donation.objects.filter(payment_reference=payment_reference).exists():
+            errors.append("This transaction ID was already used. Please check it and try again.")
         if len(photos) > 8:
             errors.append("You can upload up to 8 photos at a time.")
         for photo in photos:
@@ -158,17 +213,39 @@ def donate(request):
         if errors:
             for error in errors:
                 messages.error(request, error)
-            return render(request, "layout/donate.html")
-        donation = Donation.objects.create(
-            donor=request.user,
-            amount=amount_value,
-            message=message,
-        )
+            return render(request, "layout/donate.html", upi_context())
+        # AI check runs BEFORE anything is stored, so rejected photos are never saved.
+        checked = []
+        rejected_count = 0
         for photo in photos:
-            DonationPhoto.objects.create(donation=donation, image=photo)
+            data = photo.read()
+            photo.seek(0)
+            status, score = classify_image(data)
+            if status == DonationPhoto.REJECTED:
+                rejected_count += 1
+            else:
+                checked.append((photo, status, score))
+        try:
+            donation = Donation.objects.create(
+                donor=request.user,
+                amount=amount_value,
+                payment_reference=payment_reference,
+                message=message,
+            )
+        except IntegrityError:
+            messages.error(request, "This transaction ID was already used. Please check it and try again.")
+            return render(request, "layout/donate.html", upi_context())
+        for photo, status, score in checked:
+            DonationPhoto.objects.create(
+                donation=donation, image=photo, moderation_status=status, moderation_score=score
+            )
+        if rejected_count:
+            messages.warning(request, f"{rejected_count} photo(s) were not accepted because they look inappropriate. Your donation entry was still submitted.")
+        if any(status == DonationPhoto.PENDING for _, status, _ in checked):
+            messages.info(request, "Some photos could not be checked automatically and will be shown after manual review.")
         messages.success(request, "Thank you! Your donation entry is pending review and will appear after the Go Seva Samiti team approves it.")
         return redirect("home")
-    return render(request, "layout/donate.html")
+    return render(request, "layout/donate.html", upi_context())
 
 
 @login_required
@@ -207,7 +284,13 @@ def donation_gallery_photo(request, photo_id):
         pk=photo_id,
         donation__created_at__gt=cutoff,
     ).first()
-    if photo and (photo.donation.is_hidden or (not photo.donation.is_approved and not request.user.is_staff)):
+    if photo and (
+        photo.donation.is_hidden
+        or (
+            not request.user.is_staff
+            and (not photo.donation.is_approved or photo.moderation_status != DonationPhoto.SAFE)
+        )
+    ):
         photo = None
     if not photo:
         raise Http404
