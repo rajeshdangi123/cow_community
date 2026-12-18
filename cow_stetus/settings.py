@@ -28,7 +28,7 @@ ALLOWED_HOSTS = [host.strip() for host in os.environ.get(
     'ALLOWED_HOSTS', '127.0.0.1,localhost,.onrender.com'
 ).split(',') if host.strip()]
 
-
+WHITENOISE_MANIFEST_STRICT = False
 # Application definition
 
 INSTALLED_APPS = [
