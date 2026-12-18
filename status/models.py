@@ -1,5 +1,7 @@
+
 from django.conf import settings
 from django.db import models
+from django.conf import settings
 
 
 class DonorProfile(models.Model):
@@ -21,7 +23,7 @@ class Donation(models.Model):
     is_approved = models.BooleanField(
         default=False,
         verbose_name="Verified by admin",
-        help_text="Approve only after checking that the payment was received. Photos are checked automatically.",
+        help_text="Approve only after checking the stated amount and every submitted photo.",
     )
     is_hidden = models.BooleanField(default=False, help_text="Donor removed this entry from the public wall.")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -34,15 +36,9 @@ class Donation(models.Model):
 
 
 class DonationPhoto(models.Model):
-    PENDING, SAFE, REJECTED = "pending", "safe", "rejected"
-    MODERATION_CHOICES = [(PENDING, "Pending"), (SAFE, "Safe"), (REJECTED, "Rejected")]
-
     donation = models.ForeignKey(Donation, on_delete=models.CASCADE, related_name="photos")
     image = models.FileField(upload_to="donations/")
-    moderation_status = models.CharField(max_length=10, choices=MODERATION_CHOICES, default=PENDING)
-    moderation_score = models.FloatField(null=True, blank=True, help_text="AI nudity score, 0 to 1")
     uploaded_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
         return f"Photo for donation #{self.donation_id}"
-       
