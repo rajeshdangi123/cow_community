@@ -8,4 +8,4 @@ dj-database-url
 psycopg[binary]
 django-cloudinary-storage>=0.3.0
 cloudinary
-qrcode
+
