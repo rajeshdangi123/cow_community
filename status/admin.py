@@ -2,14 +2,15 @@ from django.contrib import admin
 from django.utils.html import format_html, format_html_join
 from django.urls import reverse
 
+from .moderation import classify_image
 from .models import Donation, DonationPhoto, DonorProfile
 
 
 class DonationPhotoInline(admin.TabularInline):
     model = DonationPhoto
     extra = 0
-    fields = ("image_preview", "uploaded_at")
-    readonly_fields = ("image_preview", "uploaded_at")
+    fields = ("image_preview", "moderation_status", "moderation_score", "uploaded_at")
+    readonly_fields = ("image_preview", "moderation_status", "moderation_score", "uploaded_at")
     can_delete = False
 
     @admin.display(description="Submitted photo")
@@ -80,8 +81,37 @@ class DonationAdmin(admin.ModelAdmin):
 
 @admin.register(DonationPhoto)
 class DonationPhotoAdmin(admin.ModelAdmin):
-    list_display = ("donation", "uploaded_at")
+    list_display = ("donation", "moderation_status", "moderation_score", "uploaded_at")
+    list_filter = ("moderation_status",)
     list_select_related = ("donation",)
+    actions = ("mark_safe", "mark_rejected", "rerun_ai_check")
+
+    @admin.action(description="Mark selected photos as SAFE (superuser only)")
+    def mark_safe(self, request, queryset):
+        if request.user.is_superuser:
+            queryset.update(moderation_status=DonationPhoto.SAFE)
+
+    @admin.action(description="Mark selected photos as REJECTED (superuser only)")
+    def mark_rejected(self, request, queryset):
+        if request.user.is_superuser:
+            queryset.update(moderation_status=DonationPhoto.REJECTED)
+
+    @admin.action(description="Re-run AI check on selected photos")
+    def rerun_ai_check(self, request, queryset):
+        if not request.user.is_superuser:
+            return
+        done = 0
+        for photo in queryset:
+            try:
+                with photo.image.open("rb") as handle:
+                    data = handle.read()
+            except Exception:
+                continue
+            status, score = classify_image(data)
+            photo.moderation_status, photo.moderation_score = status, score
+            photo.save(update_fields=["moderation_status", "moderation_score"])
+            done += 1
+        self.message_user(request, f"AI check re-run on {done} photo(s).")
 
 
 @admin.register(DonorProfile)
