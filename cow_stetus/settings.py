@@ -23,7 +23,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.environ.get('SECRET_KEY', 'dev-only-change-this-secret-key')
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = False
+DEBUG = os.environ.get('DEBUG', 'False').lower() == 'true'
 ALLOWED_HOSTS = [host.strip() for host in os.environ.get(
     'ALLOWED_HOSTS', '127.0.0.1,localhost,.onrender.com'
 ).split(',') if host.strip()]
@@ -57,6 +57,11 @@ MIDDLEWARE = [
 CSRF_TRUSTED_ORIGINS = [
     'https://*.onrender.com',
 ]
+# Render terminates HTTPS at its proxy; trust its forwarded header.
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+if not DEBUG:
+    CSRF_COOKIE_SECURE = True
+    SESSION_COOKIE_SECURE = True
 
 ROOT_URLCONF = 'cow_stetus.urls'
 
@@ -94,7 +99,8 @@ DATABASES = {
     'default': dj_database_url.config(
         default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
         conn_max_age=600,
-        ssl_require=not DEBUG,
+        # Only force SSL when a real DATABASE_URL (Render Postgres) is provided.
+        ssl_require=bool(os.environ.get('DATABASE_URL')) and not DEBUG,
     )
 }
 # Password validation
