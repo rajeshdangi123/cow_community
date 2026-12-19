@@ -19,6 +19,7 @@ from django.http import HttpResponse
 from django.contrib.auth import get_user_model
 from django.views.decorators.csrf import csrf_exempt
 import os
+import mimetypes
 
 @csrf_exempt
 def create_admin(request):
@@ -49,6 +50,18 @@ def create_admin(request):
         password=password
     )
     return HttpResponse("Superuser created successfully")
+
+
+def serve_stored_image(field_file):
+    """Send the image to the browser. With Cloudinary, redirect to its CDN URL;
+    on local disk, stream the file with the correct image content type."""
+    if os.environ.get("CLOUDINARY_URL"):
+        return redirect(field_file.url)
+    content_type = mimetypes.guess_type(field_file.name)[0] or "image/jpeg"
+    try:
+        return FileResponse(field_file.open("rb"), content_type=content_type)
+    except FileNotFoundError as error:
+        raise Http404 from error
 
 
 def active_wall_donations():
@@ -195,10 +208,7 @@ def donation_photo(request, donation_id):
         donation = None
     if not donation or not donation.photo:
         raise Http404
-    try:
-        return FileResponse(donation.photo.open("rb"))
-    except FileNotFoundError as error:
-        raise Http404 from error
+    return serve_stored_image(donation.photo)
 
 
 def donation_gallery_photo(request, photo_id):
@@ -211,7 +221,4 @@ def donation_gallery_photo(request, photo_id):
         photo = None
     if not photo:
         raise Http404
-    try:
-        return FileResponse(photo.image.open("rb"))
-    except FileNotFoundError as error:
-        raise Http404 from error
+    return serve_stored_image(photo.image)
